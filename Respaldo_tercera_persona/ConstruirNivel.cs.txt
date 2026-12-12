@@ -1,0 +1,280 @@
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
+
+// Herramienta del editor: arma el nivel completo con formas básicas de Unity.
+// Menú: Instalacion > Construir nivel
+public static class ConstruirNivel
+{
+    const string CarpetaMateriales = "Assets/Materiales";
+
+    [MenuItem("Instalacion/Construir nivel")]
+    public static void Construir()
+    {
+        if (!AssetDatabase.IsValidFolder(CarpetaMateriales))
+            AssetDatabase.CreateFolder("Assets", "Materiales");
+
+        // Borra una construcción anterior para poder ejecutar la herramienta varias veces
+        foreach (string nombre in new[] { "Nivel", "Canvas", "GameManager" })
+        {
+            GameObject viejo = GameObject.Find(nombre);
+            if (viejo != null) Object.DestroyImmediate(viejo);
+        }
+
+        // ---------- Materiales ----------
+        Material matSuelo = Mat("Suelo", new Color(0.16f, 0.18f, 0.22f));
+        Material matPared = Mat("Pared", new Color(0.38f, 0.42f, 0.48f));
+        Material matMesa = Mat("Mesa", new Color(0.55f, 0.42f, 0.3f));
+        Material matTraje = Mat("Traje", new Color(0.9f, 0.92f, 0.95f));
+        Material matCasco = Mat("Casco", new Color(0.95f, 0.55f, 0.15f));
+        Material matVisor = Mat("Visor", new Color(0.2f, 0.9f, 1f), true);
+        Material matMochila = Mat("Mochila", new Color(0.3f, 0.32f, 0.36f));
+        Material matRobot = Mat("Robot", new Color(0.7f, 0.15f, 0.15f));
+        Material matOjo = Mat("OjoRobot", new Color(1f, 0.9f, 0.1f), true);
+        Material matModulo = Mat("Modulo", new Color(0.1f, 0.9f, 1f), true);
+        Material matPuerta = Mat("Puerta", new Color(0.2f, 1f, 0.4f), true);
+
+        // ---------- Escenario ----------
+        GameObject nivel = new GameObject("Nivel");
+
+        GameObject suelo = GameObject.Find("Suelo");
+        if (suelo != null) suelo.GetComponent<Renderer>().sharedMaterial = matSuelo;
+
+        float altoPared = 3f;
+        float y = 0.25f + altoPared / 2f;
+        // Paredes exteriores
+        Pieza(PrimitiveType.Cube, "ParedNorte", nivel.transform, new Vector3(0, y, 10), new Vector3(20.5f, altoPared, 0.5f), matPared);
+        Pieza(PrimitiveType.Cube, "ParedSur", nivel.transform, new Vector3(0, y, -10), new Vector3(20.5f, altoPared, 0.5f), matPared);
+        Pieza(PrimitiveType.Cube, "ParedEste", nivel.transform, new Vector3(10, y, 0), new Vector3(0.5f, altoPared, 20.5f), matPared);
+        Pieza(PrimitiveType.Cube, "ParedOeste", nivel.transform, new Vector3(-10, y, 0), new Vector3(0.5f, altoPared, 20.5f), matPared);
+        // Paredes interiores (forman 3 salas conectadas en zigzag)
+        Pieza(PrimitiveType.Cube, "ParedInterior1", nivel.transform, new Vector3(-3.5f, y, -3), new Vector3(13, altoPared, 0.5f), matPared);
+        Pieza(PrimitiveType.Cube, "ParedInterior2", nivel.transform, new Vector3(3.5f, y, 3), new Vector3(13, altoPared, 0.5f), matPared);
+
+        // Mesas de laboratorio (decoración con colisión)
+        Pieza(PrimitiveType.Cube, "Mesa1", nivel.transform, new Vector3(-4, 0.7f, -7), new Vector3(2.5f, 0.9f, 1f), matMesa);
+        Pieza(PrimitiveType.Cube, "Mesa2", nivel.transform, new Vector3(3, 0.7f, -6), new Vector3(1f, 0.9f, 2.5f), matMesa);
+        Pieza(PrimitiveType.Cube, "Mesa3", nivel.transform, new Vector3(2, 0.7f, 7), new Vector3(2.5f, 0.9f, 1f), matMesa);
+        Pieza(PrimitiveType.Cube, "Mesa4", nivel.transform, new Vector3(-6, 0.7f, 1.5f), new Vector3(1.2f, 0.9f, 1.2f), matMesa);
+
+        // ---------- Jugador ----------
+        GameObject jugador = GameObject.Find("Jugador");
+        if (jugador == null)
+        {
+            jugador = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            jugador.name = "Jugador";
+            Rigidbody nuevoRb = jugador.AddComponent<Rigidbody>();
+            nuevoRb.constraints = RigidbodyConstraints.FreezeRotation;
+        }
+        jugador.transform.position = new Vector3(-7, 1.3f, -7);
+        jugador.transform.rotation = Quaternion.identity;
+        jugador.GetComponent<Renderer>().sharedMaterial = matTraje;
+
+        // Partes del personaje (modelo armado con formas básicas)
+        for (int i = jugador.transform.childCount - 1; i >= 0; i--)
+            Object.DestroyImmediate(jugador.transform.GetChild(i).gameObject);
+        Pieza(PrimitiveType.Sphere, "Casco", jugador.transform, new Vector3(0, 0.8f, 0), new Vector3(0.8f, 0.8f, 0.8f), matCasco, false);
+        Pieza(PrimitiveType.Cube, "Visor", jugador.transform, new Vector3(0, 0.85f, 0.32f), new Vector3(0.5f, 0.2f, 0.25f), matVisor, false);
+        Pieza(PrimitiveType.Cube, "Mochila", jugador.transform, new Vector3(0, 0.1f, -0.5f), new Vector3(0.6f, 0.9f, 0.35f), matMochila, false);
+
+        if (jugador.GetComponent<JugadorMovimiento>() == null) jugador.AddComponent<JugadorMovimiento>();
+        if (jugador.GetComponent<InteractuarRaycast>() == null) jugador.AddComponent<InteractuarRaycast>();
+
+        // ---------- Cámara y luz ----------
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.03f, 0.04f, 0.08f);
+            SeguirCamara seguir = cam.GetComponent<SeguirCamara>();
+            if (seguir == null) seguir = cam.gameObject.AddComponent<SeguirCamara>();
+            seguir.objetivo = jugador.transform;
+            cam.transform.position = jugador.transform.position + seguir.desfase;
+            cam.transform.LookAt(jugador.transform.position);
+        }
+        Light luz = Object.FindFirstObjectByType<Light>();
+        if (luz != null && luz.type == LightType.Directional)
+        {
+            luz.color = new Color(0.7f, 0.8f, 1f);
+            luz.intensity = 0.8f;
+        }
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.3f, 0.34f, 0.42f);
+
+        // ---------- Módulos de energía ----------
+        CrearModulo(nivel.transform, "Modulo1", new Vector3(8, 0.9f, -7), matModulo);
+        CrearModulo(nivel.transform, "Modulo2", new Vector3(6, 0.9f, 0), matModulo);
+        CrearModulo(nivel.transform, "Modulo3", new Vector3(-7, 0.9f, 7), matModulo);
+
+        // ---------- Robots de seguridad ----------
+        CrearRobot(nivel.transform, "Robot1", new Vector3(-6, 0.25f, 0), new Vector3(6, 0.25f, 0), matRobot, matOjo);
+        CrearRobot(nivel.transform, "Robot2", new Vector3(-5, 0.25f, 6), new Vector3(5, 0.25f, 6), matRobot, matOjo);
+
+        // ---------- Puerta de emergencia ----------
+        GameObject puerta = Pieza(PrimitiveType.Cube, "PuertaEmergencia", nivel.transform, new Vector3(8, 1.75f, 9.6f), new Vector3(3, 3, 0.3f), matPuerta);
+        BoxCollider bc = puerta.GetComponent<BoxCollider>();
+        bc.isTrigger = true;
+        bc.size = new Vector3(1f, 1f, 6f);
+        puerta.AddComponent<Puerta>();
+        Light luzPuerta = puerta.AddComponent<Light>();
+        luzPuerta.type = LightType.Point;
+        luzPuerta.color = new Color(0.2f, 1f, 0.4f);
+        luzPuerta.range = 6f;
+        luzPuerta.intensity = 3f;
+
+        // ---------- Interfaz (Canvas) ----------
+        GameObject canvasGO = new GameObject("Canvas");
+        Canvas canvas = canvasGO.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        CanvasScaler escala = canvasGO.AddComponent<CanvasScaler>();
+        escala.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        escala.referenceResolution = new Vector2(1920, 1080);
+        canvasGO.AddComponent<GraphicRaycaster>();
+
+        Text txtEnergia = CrearTexto(canvasGO.transform, "TextoEnergia", "Energía: 100", 36, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -25), new Vector2(500, 50));
+        Image fondoBarra = CrearImagen(canvasGO.transform, "FondoBarra", new Color(0.1f, 0.1f, 0.1f, 0.8f),
+            new Vector2(30, -80), new Vector2(300, 24));
+        Image barra = CrearImagen(canvasGO.transform, "BarraEnergia", new Color(0.2f, 1f, 0.4f),
+            new Vector2(30, -80), new Vector2(300, 24));
+        Text txtModulos = CrearTexto(canvasGO.transform, "TextoModulos", "Módulos: 0/3", 36, TextAnchor.UpperLeft,
+            new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -115), new Vector2(500, 50));
+        Text txtMensaje = CrearTexto(canvasGO.transform, "TextoMensaje", "", 44, TextAnchor.MiddleCenter,
+            new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 150), new Vector2(1500, 200));
+        txtMensaje.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        fondoBarra.name = "FondoBarra";
+
+        // ---------- GameManager y audio ----------
+        GameObject gmGO = new GameObject("GameManager");
+        GameManager gm = gmGO.AddComponent<GameManager>();
+        AudioSource fuente = gmGO.AddComponent<AudioSource>();
+        fuente.playOnAwake = false;
+        gm.fuente = fuente;
+        gm.sonidoModulo = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/modulo.wav");
+        gm.sonidoDanio = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/danio.wav");
+        gm.sonidoVictoria = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/victoria.wav");
+        gm.sonidoDerrota = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/derrota.wav");
+        gm.textoEnergia = txtEnergia;
+        gm.textoModulos = txtModulos;
+        gm.textoMensaje = txtMensaje;
+        gm.barraEnergia = barra.rectTransform;
+
+        // ---------- Guardar ----------
+        AssetDatabase.SaveAssets();
+        Scene escena = SceneManager.GetActiveScene();
+        EditorSceneManager.MarkSceneDirty(escena);
+        EditorSceneManager.SaveScene(escena);
+        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(escena.path, true) };
+        Debug.Log("Nivel construido y guardado. Ya puedes presionar Play.");
+    }
+
+    // ---------- Ayudantes ----------
+
+    static Material Mat(string nombre, Color color, bool brillo = false)
+    {
+        string ruta = CarpetaMateriales + "/" + nombre + ".mat";
+        Material m = AssetDatabase.LoadAssetAtPath<Material>(ruta);
+        if (m == null)
+        {
+            m = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            AssetDatabase.CreateAsset(m, ruta);
+        }
+        m.SetColor("_BaseColor", color);
+        if (brillo)
+        {
+            m.EnableKeyword("_EMISSION");
+            m.SetColor("_EmissionColor", color * 2f);
+        }
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    static GameObject Pieza(PrimitiveType tipo, string nombre, Transform padre, Vector3 pos, Vector3 escala, Material mat, bool conColision = true)
+    {
+        GameObject g = GameObject.CreatePrimitive(tipo);
+        g.name = nombre;
+        g.transform.SetParent(padre, false);
+        g.transform.localPosition = pos;
+        g.transform.localScale = escala;
+        g.GetComponent<Renderer>().sharedMaterial = mat;
+        if (!conColision)
+        {
+            Collider c = g.GetComponent<Collider>();
+            if (c != null) Object.DestroyImmediate(c);
+        }
+        return g;
+    }
+
+    static void CrearModulo(Transform padre, string nombre, Vector3 pos, Material mat)
+    {
+        GameObject m = Pieza(PrimitiveType.Cylinder, nombre, padre, pos, new Vector3(0.5f, 0.4f, 0.5f), mat);
+        m.AddComponent<Modulo>();
+        Light l = m.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = new Color(0.1f, 0.9f, 1f);
+        l.range = 4f;
+        l.intensity = 2f;
+    }
+
+    static void CrearRobot(Transform padre, string nombre, Vector3 a, Vector3 b, Material cuerpo, Material ojo)
+    {
+        GameObject r = new GameObject(nombre);
+        r.transform.SetParent(padre, false);
+        r.transform.position = a;
+        Pieza(PrimitiveType.Cube, "Cuerpo", r.transform, new Vector3(0, 0.5f, 0), new Vector3(0.9f, 0.9f, 0.9f), cuerpo, false);
+        Pieza(PrimitiveType.Sphere, "Cabeza", r.transform, new Vector3(0, 1.2f, 0), new Vector3(0.6f, 0.6f, 0.6f), cuerpo, false);
+        Pieza(PrimitiveType.Cube, "Ojo", r.transform, new Vector3(0, 1.2f, 0.28f), new Vector3(0.35f, 0.12f, 0.1f), ojo, false);
+        Pieza(PrimitiveType.Cylinder, "Antena", r.transform, new Vector3(0, 1.7f, 0), new Vector3(0.05f, 0.2f, 0.05f), cuerpo, false);
+
+        BoxCollider bc = r.AddComponent<BoxCollider>();
+        bc.isTrigger = true;
+        bc.center = new Vector3(0, 0.9f, 0);
+        bc.size = new Vector3(1.4f, 1.8f, 1.4f);
+        Rigidbody rb = r.AddComponent<Rigidbody>();
+        rb.isKinematic = true;
+        rb.useGravity = false;
+
+        Robot robot = r.AddComponent<Robot>();
+        robot.puntoA = a;
+        robot.puntoB = b;
+    }
+
+    static Text CrearTexto(Transform padre, string nombre, string contenido, int tamano, TextAnchor alineacion,
+        Vector2 ancla, Vector2 pivote, Vector2 pos, Vector2 dimension)
+    {
+        GameObject g = new GameObject(nombre);
+        g.transform.SetParent(padre, false);
+        Text t = g.AddComponent<Text>();
+        t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        t.text = contenido;
+        t.fontSize = tamano;
+        t.alignment = alineacion;
+        t.color = Color.white;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        t.verticalOverflow = VerticalWrapMode.Overflow;
+        RectTransform rt = t.rectTransform;
+        rt.anchorMin = ancla;
+        rt.anchorMax = ancla;
+        rt.pivot = pivote;
+        rt.anchoredPosition = pos;
+        rt.sizeDelta = dimension;
+        return t;
+    }
+
+    static Image CrearImagen(Transform padre, string nombre, Color color, Vector2 pos, Vector2 dimension)
+    {
+        GameObject g = new GameObject(nombre);
+        g.transform.SetParent(padre, false);
+        Image im = g.AddComponent<Image>();
+        im.color = color;
+        RectTransform rt = im.rectTransform;
+        rt.anchorMin = new Vector2(0, 1);
+        rt.anchorMax = new Vector2(0, 1);
+        rt.pivot = new Vector2(0, 1);
+        rt.anchoredPosition = pos;
+        rt.sizeDelta = dimension;
+        return im;
+    }
+}

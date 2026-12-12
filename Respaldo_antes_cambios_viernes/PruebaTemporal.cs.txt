@@ -1,0 +1,155 @@
+using System.Reflection;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.AI;
+
+// PRUEBA TEMPORAL (se borra después): al pulsar Play, teletransporta al jugador cerca de un
+// kamikaze y del jefe, y escribe en la consola qué pasa. No modifica la escena.
+[InitializeOnLoad]
+public static class PruebaTemporal
+{
+    static double inicio;
+    static int paso;
+    static double proximoLog;
+    static int maxEnParedes;
+    static string detalleParedes = "";
+    static float ultimaEnergia = -1f;
+    static bool avisoVisto;
+
+    static PruebaTemporal()
+    {
+        EditorApplication.playModeStateChanged += Cambio;
+    }
+
+    static void Cambio(PlayModeStateChange estado)
+    {
+        if (estado == PlayModeStateChange.EnteredPlayMode)
+        {
+            inicio = EditorApplication.timeSinceStartup;
+            proximoLog = 0;
+            paso = 0;
+            maxEnParedes = 0;
+            detalleParedes = "";
+            EditorApplication.update += Tick;
+            Debug.Log("[PRUEBA] inicio");
+        }
+        else if (estado == PlayModeStateChange.ExitingPlayMode)
+        {
+            EditorApplication.update -= Tick;
+        }
+    }
+
+    static void Mover(Transform jugador, Vector3 cerca)
+    {
+        if (NavMesh.SamplePosition(cerca, out NavMeshHit golpe, 4f, NavMesh.AllAreas))
+        {
+            Rigidbody rb = jugador.GetComponent<Rigidbody>();
+            jugador.position = golpe.position + Vector3.up * 1f;
+            if (rb != null) rb.linearVelocity = Vector3.zero;
+        }
+    }
+
+    static void Mirar(Transform jugador, Vector3 objetivo)
+    {
+        CamaraPrimeraPersona cam = Object.FindFirstObjectByType<CamaraPrimeraPersona>();
+        if (cam == null) return;
+        Vector3 d = objetivo - jugador.position;
+        d.y = 0f;
+        float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+        FieldInfo campo = typeof(CamaraPrimeraPersona).GetField("giroHorizontal", BindingFlags.NonPublic | BindingFlags.Instance);
+        if (campo != null) campo.SetValue(cam, yaw);
+        FieldInfo vert = typeof(CamaraPrimeraPersona).GetField("giroVertical", BindingFlags.NonPublic | BindingFlags.Instance);
+        if (vert != null) vert.SetValue(cam, 0f);
+    }
+
+    static float Energia()
+    {
+        ControlJuego cj = Object.FindFirstObjectByType<ControlJuego>();
+        if (cj == null) return -1f;
+        FieldInfo campo = typeof(ControlJuego).GetField("energia", BindingFlags.NonPublic | BindingFlags.Instance);
+        return campo == null ? -2f : (float)campo.GetValue(cj);
+    }
+
+    static void EstablecerEnergia(float valor)
+    {
+        ControlJuego cj = Object.FindFirstObjectByType<ControlJuego>();
+        if (cj == null) return;
+        FieldInfo campo = typeof(ControlJuego).GetField("energia", BindingFlags.NonPublic | BindingFlags.Instance);
+        if (campo != null) campo.SetValue(cj, valor);
+    }
+
+    static void Tick()
+    {
+        double t = EditorApplication.timeSinceStartup - inicio;
+        JugadorMovimiento mov = Object.FindFirstObjectByType<JugadorMovimiento>();
+        if (mov == null) return;
+        Transform jugador = mov.transform;
+
+        if (paso == 0 && t > 2)
+        {
+            GameObject j = GameObject.Find("JefeRobot");
+            if (j != null) { Mover(jugador, j.transform.position + new Vector3(7f, 0f, 0f)); Mirar(jugador, j.transform.position); }
+            Debug.Log("[PRUEBA] jugador cerca del JefeRobot: " + (j != null));
+            paso = 2;
+        }
+        if (paso == 2 && t > 18)
+        {
+            GameObject k = GameObject.Find("Kamikaze2");
+            if (k != null) { Mover(jugador, k.transform.position + new Vector3(-11f, 0f, 0f)); Mirar(jugador, k.transform.position); }
+            Debug.Log("[PRUEBA] jugador cerca de Kamikaze2: " + (k != null));
+            paso = 4;
+        }
+        // congelar el juego para poder sacar capturas
+        bool congelado = (t > 5 && t < 17) || (t > 18.7 && t < 30);
+        Time.timeScale = congelado ? 0f : 1f;
+        if (paso == 4 && t > 31)
+        {
+            Debug.Log("[PRUEBA] fin. Max robots dentro de paredes: " + maxEnParedes + " " + detalleParedes);
+            paso = 3;
+            EditorApplication.isPlaying = false;
+        }
+
+        // mantener vivo al jugador para poder ver los ataques del jefe
+        float e = Energia();
+        if (e >= 0f && ultimaEnergia >= 0f && e < ultimaEnergia - 15f) Debug.Log("[PRUEBA] t=" + t.ToString("0.0") + " golpe grande de energia: -" + (ultimaEnergia - e).ToString("0.0"));
+        if (e >= 0f && e < 40f) EstablecerEnergia(100f);
+        ultimaEnergia = Energia();
+        bool hayAviso = GameObject.Find("AvisoZona") != null;
+        if (hayAviso && !avisoVisto) Debug.Log("[PRUEBA] t=" + t.ToString("0.0") + " aparece el circulo rojo del jefe");
+        avisoVisto = hayAviso;
+
+        // robots dentro de paredes
+        int dentro = 0;
+        foreach (Robot r in Object.FindObjectsByType<Robot>(FindObjectsSortMode.None))
+        {
+            Collider[] cs = Physics.OverlapSphere(r.transform.position + Vector3.up * 1f, 0.2f, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            foreach (Collider c in cs)
+            {
+                string n = c.name;
+                if (n.Contains("Pared") || n.Contains("Mesa"))
+                {
+                    dentro++;
+                    if (detalleParedes.Length < 200) detalleParedes += r.name + "->" + n + "; ";
+                    break;
+                }
+            }
+        }
+        if (dentro > maxEnParedes) maxEnParedes = dentro;
+
+        if (t >= proximoLog)
+        {
+            proximoLog = t + 2;
+            GameObject jefe = GameObject.Find("JefeRobot");
+            string infoJefe = "jefe=no";
+            if (jefe != null)
+            {
+                Robot rj = jefe.GetComponent<Robot>();
+                infoJefe = "jefeVida=" + (rj != null ? rj.vida : -1f) + " distJefe=" + Vector3.Distance(jefe.transform.position, jugador.position).ToString("0.0");
+            }
+            Debug.Log("[PRUEBA] t=" + t.ToString("0") + " energia=" + Energia().ToString("0.0") +
+                " kamikazes=" + Object.FindObjectsByType<Kamikaze>(FindObjectsSortMode.None).Length +
+                " " + infoJefe + " aviso=" + (GameObject.Find("AvisoZona") != null) +
+                " robotsEnParedes=" + dentro);
+        }
+    }
+}
